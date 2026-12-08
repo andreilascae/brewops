@@ -127,9 +127,23 @@ def get_machine_health(conn: sqlite3.Connection, machine_id: int) -> dict[str, A
             (machine_id,),
         )
     ]
+    # Most-brewed drink; ties go to the alphabetically-first drink key.
+    specialty = conn.execute(
+        """
+        SELECT dt.name, dt.label, COUNT(*) AS count
+        FROM brew_events be
+        JOIN drink_types dt ON dt.name = be.drink_type
+        WHERE be.machine_id = ?
+        GROUP BY dt.id
+        ORDER BY count DESC, dt.name ASC
+        LIMIT 1
+        """,
+        (machine_id,),
+    ).fetchone()
     return machine | {
         "brew_count": brews["count"],
         "last_brew": brews["last_brew"],
         "last_maintenance": dict(last_maintenance) if last_maintenance else None,
         "recent_errors": recent_errors,
+        "specialty": dict(specialty) if specialty else None,
     }

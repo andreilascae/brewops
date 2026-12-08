@@ -63,6 +63,16 @@ def test_machine_health(conn):
     assert health["last_brew"] == "2026-06-01 08:00:00"
     assert health["last_maintenance"]["type"] == "descale"
     assert health["recent_errors"][0]["error_code"] == "E42"
+    assert health["specialty"]["label"] == "Espresso"
+
+
+def test_machine_specialty_tie_break_and_no_brews(conn):
+    insert_brew(conn, 2, "latte", "2026-06-01 08:00:00", 44.0, 88.0, "csv")
+    insert_brew(conn, 2, "americano", "2026-06-01 09:00:00", 35.0, 90.0, "csv")
+    conn.commit()
+
+    assert get_machine_health(conn, 2)["specialty"]["name"] == "americano"
+    assert get_machine_health(conn, 3)["specialty"] is None
 
 
 def test_machine_health_unknown_machine(conn):
