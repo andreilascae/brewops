@@ -1,6 +1,7 @@
 """Read and write queries. All timestamps are naive local time strings."""
 
 import sqlite3
+from datetime import datetime, timedelta
 from typing import Any
 
 
@@ -65,33 +66,118 @@ def insert_maintenance(
     return cur.lastrowid
 
 
-def get_stats(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Dashboard numbers: totals, per-drink, per-day."""
-    total = conn.execute("SELECT COUNT(*) AS n FROM brew_events").fetchone()["n"]
-    per_drink = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT dt.name, dt.label, COUNT(be.id) AS count
-            FROM drink_types dt
-            LEFT JOIN brew_events be ON be.drink_type = dt.name
-            GROUP BY dt.id
-            ORDER BY dt.id
-            """
-        )
-    ]
-    per_day = [
-        dict(r)
-        for r in conn.execute(
+def get_stats(conn: sqlite3.Connection, start: str | None = None, end: str | None = None) -> dict[str, Any]:
+    """Dashboard numbers: totals, per-drink, per-day.
+
+    Args:
+        conn: Database connection
+        start: Inclusive start date as 'YYYY-MM-DD', or None for open-ended
+        end: Inclusive end date as 'YYYY-MM-DD', or None for open-ended
+    """
+    # Convert to half-open timestamp range [lo, hi)
+    lo = None
+    hi = None
+    if start:
+        lo = f"{start} 00:00:00"
+    if end:
+        hi = (datetime.strptime(end, "%Y-%m-%d").date() + timedelta(days=1)).strftime("%Y-%m-%d 00:00:00")
+
+    def _build_condition(prefix: str = "be") -> tuple[str, list]:
+        """Build WHERE/ON fragment and params for timestamp range.
+
+        Args:
+            prefix: Table alias prefix (e.g., 'be' or '' for unaliased)
+        """
+        col = f"{prefix}.timestamp" if prefix else "timestamp"
+        if lo is None and hi is None:
+            return "", []
+        elif lo is not None and hi is not None:
+            return f"{col} >= ? AND {col} < ?", [lo, hi]
+        elif lo is not None:
+            return f"{col} >= ?", [lo]
+        else:  # hi is not None
+            return f"{col} < ?", [hi]
+
+    cond_join, params_join = _build_condition("be")
+    cond_where, params_where = _build_condition("")
+
+    # total_brews: add WHERE condition
+    if cond_where:
+        total = conn.execute(f"SELECT COUNT(*) AS n FROM brew_events WHERE {cond_where}", params_where).fetchone()["n"]
+    else:
+        total = conn.execute("SELECT COUNT(*) AS n FROM brew_events").fetchone()["n"]
+
+    # per_drink: put condition in LEFT JOIN ON clause (not WHERE)
+    if cond_join:
+        per_drink = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT dt.name, dt.label, COUNT(be.id) AS count
+                FROM drink_types dt
+                LEFT JOIN brew_events be ON be.drink_type = dt.name AND {cond_join}
+                GROUP BY dt.id
+                ORDER BY dt.id
+                """,
+                params_join
+            )
+        ]
+    else:
+        per_drink = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT dt.name, dt.label, COUNT(be.id) AS count
+                FROM drink_types dt
+                LEFT JOIN brew_events be ON be.drink_type = dt.name
+                GROUP BY dt.id
+                ORDER BY dt.id
+                """
+            )
+        ]
+
+    # per_day: add WHERE condition before GROUP BY
+    if cond_where:
+        per_day_rows = conn.execute(
+            f"""
+            SELECT DATE(timestamp) AS day, COUNT(*) AS count
+            FROM brew_events
+            WHERE {cond_where}
+            GROUP BY DATE(timestamp)
+            ORDER BY day
+            """,
+            params_where
+        ).fetchall()
+    else:
+        per_day_rows = conn.execute(
             """
             SELECT DATE(timestamp) AS day, COUNT(*) AS count
             FROM brew_events
             GROUP BY DATE(timestamp)
             ORDER BY day
             """
-        )
-    ]
-    return {"total_brews": total, "per_drink": per_drink, "per_day": per_day}
+        ).fetchall()
+
+    per_day = [dict(r) for r in per_day_rows]
+
+    # Zero-fill days when both bounds are given
+    if start and end:
+        start_date = datetime.strptime(start, "%Y-%m-%d").date()
+        end_date = datetime.strptime(end, "%Y-%m-%d").date()
+        per_day_dict = {r["day"]: r["count"] for r in per_day}
+        per_day = []
+        current = start_date
+        while current <= end_date:
+            day_str = current.strftime("%Y-%m-%d")
+            per_day.append({"day": day_str, "count": per_day_dict.get(day_str, 0)})
+            current += timedelta(days=1)
+
+    return {
+        "total_brews": total,
+        "per_drink": per_drink,
+        "per_day": per_day,
+        "range": {"start": start, "end": end},
+    }
 
 
 def get_machine_health(conn: sqlite3.Connection, machine_id: int) -> dict[str, Any] | None:

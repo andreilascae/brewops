@@ -118,3 +118,37 @@ def test_post_maintenance(db):
         "timestamp": "2026-06-06 09:00:00",
     })
     assert r.status == 400
+
+
+def test_stats_with_date_range(db):
+    r = request(app, "GET", "/api/stats?start=2026-06-02&end=2026-06-02")
+    assert r.status == 200
+    stats = r.json()
+    assert stats["total_brews"] == 1
+    assert stats["range"]["start"] == "2026-06-02"
+    assert stats["range"]["end"] == "2026-06-02"
+
+
+def test_stats_range_order_validation(db):
+    r = request(app, "GET", "/api/stats?start=2026-06-03&end=2026-06-01")
+    assert r.status == 400
+    assert "after" in r.json()["detail"]
+
+
+def test_stats_malformed_date(db):
+    r = request(app, "GET", "/api/stats?start=not-a-date")
+    assert r.status == 400
+
+
+def test_stats_empty_string_params(db):
+    r = request(app, "GET", "/api/stats?start=&end=")
+    assert r.status == 200
+    stats = r.json()
+    assert stats["total_brews"] == 3
+
+
+def test_stats_future_date_range(db):
+    r = request(app, "GET", "/api/stats?start=2030-01-01&end=2030-01-31")
+    assert r.status == 200
+    stats = r.json()
+    assert stats["total_brews"] == 0

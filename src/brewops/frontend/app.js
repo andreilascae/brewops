@@ -32,7 +32,7 @@ function renderTimeline(perDay) {
   if (perDay.length === 0) return;
   const width = 600;
   const height = 130;
-  const max = Math.max(...perDay.map((d) => d.count));
+  const max = Math.max(1, ...perDay.map((d) => d.count));
   const barWidth = width / perDay.length;
   perDay.forEach((day, i) => {
     const barHeight = (day.count / max) * (height - 10);
@@ -74,11 +74,46 @@ function renderMachineCards(healths) {
   }
 }
 
+function currentRange() {
+  const start = document.getElementById("filter-start").value;
+  const end = document.getElementById("filter-end").value;
+  return { start, end };
+}
+
 async function loadDashboard() {
-  const stats = await fetchJSON("/api/stats");
+  const range = currentRange();
+  const qs = new URLSearchParams();
+  if (range.start) qs.append("start", range.start);
+  if (range.end) qs.append("end", range.end);
+
+  // Client-side validation
+  const message = document.getElementById("filter-message");
+  if (range.start && range.end && range.start > range.end) {
+    message.textContent = "'From' is after 'To'";
+    message.className = "message error";
+    return;
+  }
+  message.textContent = "";
+  message.className = "message";
+
+  const stats = await fetchJSON("/api/stats" + (qs.toString() ? "?" + qs.toString() : ""));
   document.getElementById("total-brews").textContent = stats.total_brews;
   const lastDay = stats.per_day[stats.per_day.length - 1];
   document.getElementById("brews-today").textContent = lastDay ? lastDay.count : 0;
+
+  // Update labels
+  const isFiltered = stats.range.start || stats.range.end;
+  document.getElementById("total-label").textContent = isFiltered ? "brews in range" : "brews total";
+  document.getElementById("last-day-label").textContent = isFiltered ? "brews on last day in range" : "brews on last active day";
+
+  // Show/hide empty state
+  const emptyMsg = document.getElementById("timeline-empty");
+  if (stats.total_brews === 0) {
+    emptyMsg.hidden = false;
+  } else {
+    emptyMsg.hidden = true;
+  }
+
   renderDrinkBars(stats.per_drink);
   renderTimeline(stats.per_day);
 
@@ -153,8 +188,43 @@ async function submitForm(event, url, messageId, buildPayload) {
   }
 }
 
+function setupFilter() {
+  const startInput = document.getElementById("filter-start");
+  const endInput = document.getElementById("filter-end");
+  const resetBtn = document.getElementById("filter-reset");
+
+  startInput.addEventListener("change", () =>
+    loadDashboard().catch((error) => console.error("Dashboard failed to load:", error))
+  );
+  endInput.addEventListener("change", () =>
+    loadDashboard().catch((error) => console.error("Dashboard failed to load:", error))
+  );
+
+  document.querySelectorAll("[data-days]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const days = Number(btn.dataset.days);
+      // Get local today using the trick: localNow().slice(0, 10) gives local date
+      const today = localNow().slice(0, 10);
+      const endDate = new Date(today);
+      const startDate = new Date(today);
+      startDate.setDate(startDate.getDate() - (days - 1));
+
+      endInput.value = today;
+      startInput.value = startDate.toISOString().slice(0, 10);
+      loadDashboard().catch((error) => console.error("Dashboard failed to load:", error));
+    });
+  });
+
+  resetBtn.addEventListener("click", () => {
+    startInput.value = "";
+    endInput.value = "";
+    loadDashboard().catch((error) => console.error("Dashboard failed to load:", error));
+  });
+}
+
 loadDashboard().catch((error) => {
   document.getElementById("total-brews").textContent = "!";
   console.error("Dashboard failed to load:", error);
 });
 setupForms().catch((error) => console.error("Form setup failed:", error));
+setupFilter();

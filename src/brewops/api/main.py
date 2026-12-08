@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -54,6 +54,15 @@ def parse_timestamp(value: str) -> str:
     return ts.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def parse_date(value: str, name: str) -> str:
+    """Parse and validate a date string in YYYY-MM-DD format."""
+    try:
+        datetime.strptime(value.strip(), "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(400, f"{name} must be a date like YYYY-MM-DD, got {value!r}")
+    return value.strip()
+
+
 class BrewIn(BaseModel):
     machine_id: int
     drink_type: str
@@ -71,8 +80,25 @@ class MaintenanceIn(BaseModel):
 
 
 @app.get("/api/stats")
-def stats(conn: sqlite3.Connection = Depends(get_db)):
-    return queries.get_stats(conn)
+def stats(start: str | None = Query(None), end: str | None = Query(None),
+          conn: sqlite3.Connection = Depends(get_db)):
+    # Treat empty string same as None
+    if start == "":
+        start = None
+    if end == "":
+        end = None
+
+    # Parse and validate dates
+    if start:
+        start = parse_date(start, "start")
+    if end:
+        end = parse_date(end, "end")
+
+    # Validate range order
+    if start and end and start > end:
+        raise HTTPException(400, "start must not be after end")
+
+    return queries.get_stats(conn, start, end)
 
 
 @app.get("/api/machines")

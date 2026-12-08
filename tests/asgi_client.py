@@ -22,6 +22,13 @@ class Response:
 
 def request(app, method: str, path: str, body: dict | None = None) -> Response:
     payload = json.dumps(body).encode() if body is not None else b""
+    # Parse query string from path
+    if "?" in path:
+        path, query_part = path.split("?", 1)
+        query_string = query_part.encode()
+    else:
+        query_string = b""
+
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -30,7 +37,7 @@ def request(app, method: str, path: str, body: dict | None = None) -> Response:
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
-        "query_string": b"",
+        "query_string": query_string,
         "root_path": "",
         "headers": [
             (b"host", b"testserver"),
